@@ -1,0 +1,22 @@
+{
+  "name": "dtc-skills",
+  "owner": {
+    "name": "(nineteen)²",
+    "url": "https://www.digitaltestcenter.com"
+  },
+  "metadata": {
+    "description": "Agent skills for Digital Test Center customers.",
+    "version": "0.1.0"
+  },
+  "plugins": [
+    {
+      "name": "dtc-skills",
+      "description": "Prepare and check files before importing them into Digital Test Center.",
+      "source": "./",
+      "strict": false,
+      "skills": [
+        "./skills/dtc-catalog-import"
+      ]
+    }
+  ]
+}

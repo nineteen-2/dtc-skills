@@ -1,0 +1,10 @@
+.DS_Store
+__pycache__/
+*.pyc
+.venv/
+dist/
+# Never commit customer files: only the synthetic examples are tracked.
+*.xlsx
+*.xls
+*.csv
+!skills/*/examples/*.xlsx
