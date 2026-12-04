@@ -97,7 +97,6 @@ TEXT_SPACES = re.compile("[\u00a0\u2007\u202f\u2000-\u200a\u3000]")
 INVISIBLE = re.compile("[\u200b-\u200d\u2060\ufeff\u00ad]")
 JUNK_KEY = re.compile(r"^(sous[-\s]?)?total|^sub[-\s]?total|^grand total", re.I)
 URL = re.compile(r"^https?://", re.I)
-YEAR = re.compile(r"^(?:(?:19|20)\d{2}(?:[/-](?:\d{2}|(?:19|20)\d{2}))?|\d{2}/\d{2})$")  # 2026, 26/27, 2026/27
 
 
 def fold(value: str) -> str:
@@ -535,6 +534,7 @@ def clean_barcode(value) -> tuple[str, str | None]:
 
 
 def clean_year(value) -> tuple[str, bool]:
+    """The year as text, and False when Excel had turned it into a date."""
     if value is None:
         return "", True
     if isinstance(value, (dt.date, dt.datetime)):
@@ -542,7 +542,40 @@ def clean_year(value) -> tuple[str, bool]:
     text = clean_text(value)
     if re.fullmatch(r"\d{4}\.0+", text):
         text = text[:4]
-    return text, text == "" or bool(YEAR.match(text))
+    return text, True
+
+
+SEASON_IN_TEXT = re.compile(r"(?<![\d/])((?:19|20)?\d{2})\s*/\s*((?:19|20)?\d{2})(?![\d/])")
+
+
+def parse_year(text: str) -> tuple[str, int, int] | None:
+    """("year", 2026, 2026) for 2026, ("season", 2026, 2027) for 26/27, 2026/27 or 2026-2027."""
+    t = text.strip()
+    if re.fullmatch(r"(?:19|20)\d{2}", t):
+        return "year", int(t), int(t)
+    m = re.fullmatch(r"((?:19|20)?\d{2})\s*[/-]\s*((?:19|20)?\d{2})", t)
+    if not m:
+        return None
+    a, b = m.groups()
+    start = int(a) if len(a) == 4 else 2000 + int(a)
+    end = int(b) if len(b) == 4 else start // 100 * 100 + int(b)
+    if len(b) == 2 and end < start:  # 99/00
+        end += 100
+    return "season", start, end
+
+
+def year_shape(text: str) -> str:
+    return re.sub(r"\d", "9", text.strip())
+
+
+def format_season(start: int, end: int, shape: str) -> str | None:
+    """A season written like the shape: 99/99, 9999/99, 9999/9999, 9999-9999..."""
+    m = re.fullmatch(r"(9{2}|9{4})(\s*[/-]\s*)(9{2}|9{4})", shape)
+    if not m:
+        return None
+    left = f"{start:04d}" if len(m.group(1)) == 4 else f"{start % 100:02d}"
+    right = f"{end:04d}" if len(m.group(3)) == 4 else f"{end % 100:02d}"
+    return left + m.group(2) + right
 
 
 def clean_aliases(value) -> str:
@@ -573,7 +606,7 @@ def cleaned(table: Table) -> list[tuple[int, list[str]]]:
             elif kind == "model_year":
                 text, ok = clean_year(v)
                 if not ok:
-                    years.append((n, text))
+                    years.append(n)
             elif kind == "model_reference_aliases":
                 text = clean_aliases(v)
             else:
@@ -595,18 +628,113 @@ def cleaned(table: Table) -> list[tuple[int, list[str]]]:
                                   "they cannot be recovered from this file. Format the column as text and paste them again from their source.",
                                   column="Barcode", rows=rows))
     if years:
-        table.issues.append(Issue("decide", "invalid_year",
-                                  "Years that are neither a year (2026) nor a season (26/27, 2026/27): the year must equal the one of existing models.",
-                                  column="Model year", rows=[n for n, _ in years], examples=sorted({t for _, t in years})[:10]))
-    yc = table.col("model_year")
-    if yc is not None:
-        shapes = Counter(re.sub(r"\d", "9", v[yc]) for _, v in out if v[yc])
-        if len(shapes) > 1:
-            table.issues.append(Issue("decide", "year_formats",
-                                      "Model years written in several ways (" + ", ".join(f'"{s}"' for s in shapes)
-                                      + "): a model is found again only with exactly the same year. Use the brand's usual form.",
-                                      column="Model year"))
+        table.issues.append(Issue("decide", "year_was_date",
+                                  "Model years Excel turned into dates: the fix keeps their year, but a season such as 26/27 may have "
+                                  "been read as a day and a month. Check them against the source.",
+                                  column="Model year", rows=years))
     return out
+
+
+def row_seasons(table: Table, v: list[str]) -> set[tuple[int, int]]:
+    """The seasons (2026, 2027) written in the name or the category of a row."""
+    found = set()
+    for c in (table.col("model_name"), table.col("category")):
+        if c is None:
+            continue
+        for a, b in SEASON_IN_TEXT.findall(v[c]):
+            parsed = parse_year(f"{a}/{b}")
+            if parsed and parsed[2] == parsed[1] + 1:
+                found.add(parsed[1:])
+    return found
+
+
+def year_checks(table: Table, data) -> None:
+    """Model years must be written one way and agree with the seasons the names carry."""
+    yc = table.col("model_year")
+    texts = [c for c in (table.col("model_name"), table.col("category")) if c is not None]
+    this_year = dt.date.today().year
+
+    def seasons_in(v) -> set[tuple[int, int]]:
+        return row_seasons(table, v)
+
+    if yc is None or not any(v[yc] for _, v in data):
+        named = Counter(s for _, v in data for s in seasons_in(v))
+        if named:
+            usual = named.most_common(1)[0][0]
+            value = f"{usual[0] % 100:02d}/{usual[1] % 100:02d}" if len(named) == 1 else "from-names"
+            table.issues.append(Issue(
+                "decide", "year_in_names",
+                "No Model year, but the names carry seasons ("
+                + ", ".join(f"{a % 100:02d}/{b % 100:02d}: {k} rows" for (a, b), k in named.most_common()) + "). "
+                'Add the year the brand uses for its models: the decision {"year": "from-names"} takes the season of each name, '
+                '{"year": "26/27"} gives every row the same one.',
+                suggestion={"year": value}))
+        return
+
+    rows = [(n, v, parse_year(v[yc])) for n, v in data if v[yc]]
+    invalid = [(n, v[yc]) for n, v, p in rows if p is None]
+    if invalid:
+        table.issues.append(Issue("decide", "invalid_year",
+                                  "Model years that are neither a year (2026) nor a season (26/27, 2026/27): "
+                                  "a model is found again only with exactly the same year.",
+                                  column="Model year", rows=[n for n, _ in invalid],
+                                  examples=sorted({t for _, t in invalid})[:10]))
+    valid = [(n, v, p) for n, v, p in rows if p]
+
+    gaps = [(n, v[yc]) for n, v, p in valid if p[0] == "season" and p[2] != p[1] + 1]
+    if gaps:
+        table.issues.append(Issue("decide", "year_season_gap",
+                                  "Seasons whose two years do not follow each other (a typing slip?).",
+                                  column="Model year", rows=[n for n, _ in gaps], examples=sorted({t for _, t in gaps})[:10]))
+
+    odd = [(n, v[yc]) for n, v, p in valid if not this_year - 15 <= p[1] <= this_year + 2]
+    if odd:
+        table.issues.append(Issue("decide", "year_out_of_range",
+                                  f"Model years far from today ({this_year}): check them.",
+                                  column="Model year", rows=[n for n, _ in odd], examples=sorted({t for _, t in odd})[:10]))
+
+    # One way of writing the year.
+    kinds = Counter(p[0] for _, _, p in valid)
+    main_kind = kinds.most_common(1)[0][0] if kinds else None
+    shapes = Counter(year_shape(v[yc]) for _, v, p in valid if p[0] == main_kind)
+    if len(kinds) > 1:
+        minority = min(kinds, key=kinds.get)
+        table.issues.append(Issue("decide", "year_and_season_mixed",
+                                  f"The Model year mixes plain years ({kinds['year']} rows) and seasons ({kinds['season']} rows). "
+                                  "A year such as 2026 can stand for 25/26 or 26/27: choose the form the brand uses, then the value of each row.",
+                                  column="Model year", rows=[n for n, _, p in valid if p[0] == minority],
+                                  examples=sorted({v[yc] for _, v, p in valid if p[0] == minority})[:10]))
+    if len(shapes) > 1:
+        usual = shapes.most_common(1)[0][0]
+        mapping = {}
+        for _, v, p in valid:
+            if year_shape(v[yc]) != usual:
+                target = format_season(p[1], p[2], usual) if p[0] == "season" else None
+                if target:
+                    mapping[v[yc]] = target
+        table.issues.append(Issue("decide", "year_formats",
+                                  "Model years written in several ways (" + ", ".join(f'"{s}": {k} rows' for s, k in shapes.most_common())
+                                  + "): a model is found again only with exactly the same year. Use the most common form.",
+                                  column="Model year",
+                                  rows=[n for n, v, p in valid if p[0] == main_kind and year_shape(v[yc]) != usual],
+                                  examples=[{"from": a, "to": b} for a, b in list(mapping.items())[:10]],
+                                  suggestion={"replace": {"Model year": mapping}} if mapping else None))
+
+    # The year against the season written in the name or the category.
+    mismatch = []
+    for n, v, p in valid:
+        named = seasons_in(v)
+        if not named:
+            continue
+        agrees = any((p[1], p[2]) == s if p[0] == "season" else p[1] in s for s in named)
+        if not agrees:
+            mismatch.append((n, v))
+    if mismatch:
+        examples = list({(v[texts[0]], v[yc]): None for _, v in mismatch})[:10]
+        table.issues.append(Issue("decide", "year_name_mismatch",
+                                  "The Model year disagrees with the season written in the name or the category.",
+                                  column="Model year", rows=[n for n, _ in mismatch],
+                                  examples=[{"name": a, "year": b} for a, b in examples]))
 
 
 # ---------------------------------------------------------------- checks
@@ -649,6 +777,8 @@ def check(table: Table, key: str, mode: str) -> list[tuple[int, list[str]]]:
         table.issues.append(Issue("blocking", "empty_key",
                                   f"Rows without {FIELDS[key_fid][0]} are skipped without warning.",
                                   column=FIELDS[key_fid][0], rows=empty))
+
+    year_checks(table, data)
 
     # Spelling variants.
     for fid in dict.fromkeys([key_fid, "model_name", "model_reference", "color", "size"]):
@@ -936,6 +1066,24 @@ def apply_decisions(table: Table, data, decisions: dict) -> None:
             sys.exit(f"decisions: no cell {edit['column']} on row {edit['row']}")
         for v in hits:
             v[index] = str(edit["value"])
+    if decisions.get("year"):
+        yc = table.col("model_year")
+        if yc is None:
+            table.headings.append("Model year")
+            yc = len(table.headings) - 1
+            table.fields["model_year"] = yc
+            for _, v in data:
+                v.append("")
+        for _, v in data:
+            if v[yc]:
+                continue
+            if decisions["year"] == "from-names":
+                seasons = row_seasons(table, v)
+                if len(seasons) == 1:
+                    a, b = next(iter(seasons))
+                    v[yc] = f"{a % 100:02d}/{b % 100:02d}"
+            else:
+                v[yc] = str(decisions["year"])
     pad_to = decisions.get("pad_barcodes")
     bc = table.col("barcode")
     if pad_to and bc is not None:

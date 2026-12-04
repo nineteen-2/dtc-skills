@@ -66,7 +66,12 @@ These are the mistakes that most often give a wrong catalog after an import that
 | Barcodes turned into numbers by Excel (`1.23457E+12`, lost leading zeros) | Wrong or duplicated barcodes, impossible to scan | Format the column as text before typing or pasting barcodes. A barcode shown in scientific notation is lost and must be retyped from its source. |
 | The same barcode on two rows | The second row is ignored as "already existing": one equipment is missing | Each equipment needs its own barcode. |
 | A barcode already used by another brand | The row fails | Check the barcode; it may belong to equipment already registered elsewhere. |
-| Years written in several forms (`2026`, `26/27`, `FW26`) | The year does not match existing models | Use the form the brand already uses, on every row. |
+| Years written in several forms (`26/27`, `2026/27`, `2026-2027`) | Each form becomes its own model | Use the form the brand already uses, on every row. |
+| Plain years mixed with seasons (`2026` next to `26/27`) | `2026` can stand for 25/26 or 26/27: models split or join the wrong ones | Choose one form, then the value of each row. |
+| A season whose years do not follow each other (`26/28`), or a year far from today | A typing slip, and a model on its own | Correct the year. |
+| A year that disagrees with the season written in the name (`Glacier 88 25/26` with `26/27`) | A model filed under the wrong season | Correct the name or the year. |
+| No year, while the names carry the season | Models of different seasons are mixed up | Add the year, taken from the names or the same for every row. |
+| A season Excel turned into a date | `26/27` read as 26 July, for example | Format the column as text and type the year again. |
 | Empty key cells (merged cells, cells left blank under the first row of a model) | Rows skipped without warning | Fill the model columns on every row. |
 | Double spaces, non-breaking spaces, invisible characters | Values that look identical but are not | Clean the cells. |
 | Rows of totals or notes under the data, even when the word "total" sits in another column | Junk models, and quantities counted twice | Remove them. |

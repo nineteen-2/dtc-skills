@@ -30,17 +30,18 @@ Read [reference/format.md](reference/format.md) before giving advice on the form
    - **Product types.** Digital Test Center imports one product type at a time. When the sizes or a category column mix product types, or the sheets hold different products, propose one file per group with `--split-by size-family`, `--split-by sheet` or `--split-by "<category heading>"`, and name the groups to the user.
    - **Spelling variants and conflicts.** Propose the most frequent value and let the user confirm or choose. Never pick silently.
    - **Barcodes** that are damaged, too short, duplicated or carry stray characters: only the user can give the right value.
-   - **Model year.** When the file has none, ask whether to add one, in the form the brand already uses (`2026` or a season such as `26/27`): a model is found again only with the same year.
+   - **Model year.** A model is found again only with exactly the same year, so the year must be written one way and agree with the season in the names. Ask which form the brand uses (`2026` or a season such as `26/27`) when the file mixes them; `year_formats` suggests the replacements to that form. When the file has no year, ask whether to add one: from the season of each name, or the same for every row.
 7. **Fix:**
    ```bash
    python3 scripts/dtc_catalog.py fix FILE --key reference --mode both --decisions decisions.json [--split-by ...] -o FILE-dtc.xlsx
    ```
-   `decisions.json` holds the user's answers. `replace` changes a value in a whole column, `set` changes one cell, `drop_rows` removes rows, `pad_barcodes` adds the leading zeros Excel removed. Columns are named by their heading in the file or their back-office name; rows by the id the report gives.
+   `decisions.json` holds the user's answers. `replace` changes a value in a whole column, `set` changes one cell, `drop_rows` removes rows, `pad_barcodes` adds the leading zeros Excel removed, `year` fills the empty years (`"from-names"` takes the season written in each name). Columns are named by their heading in the file or their back-office name; rows by the id the report gives.
    ```json
    {
      "replace": {"Model name": {"HI SPEED 120": "Hi-Speed 120"}},
      "set": [{"row": "Skis!7", "column": "Barcode", "value": "2000000000014"}],
      "drop_rows": ["Skis!12"],
+     "year": "from-names",
      "pad_barcodes": 13
    }
    ```
