@@ -32,3 +32,7 @@ The skills run where your assistant runs. Do not commit customer files to this r
 ## Contribute
 
 Issues and pull requests are welcome. Each skill keeps its rules in its `reference/` folder, its scripts in `scripts/` and invented examples in `examples/`.
+
+## License
+
+[MIT](LICENSE) © (nineteen)²
