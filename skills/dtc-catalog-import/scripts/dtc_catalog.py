@@ -401,7 +401,7 @@ def guess_fields(table: Table, key: str, mode: str) -> None:
                                   f'Confirm it, or choose another column with --map "<heading>={fid}".',
                                   column=table.label(index), examples=list(dict.fromkeys(values))[:5]))
 
-    # A "serial number" that repeats is a model code (Rossignol exports, for example).
+    # A "serial number" that repeats is a model code (some rental system exports).
     sn = table.col("serial_number")
     if sn is not None and table.headings[sn] not in table.keep:
         values, distinct = profile(sn)
@@ -411,7 +411,7 @@ def guess_fields(table: Table, key: str, mode: str) -> None:
             if table.col("model_reference") is None:
                 guess("model_reference", sn, f"its values repeat ({distinct} values on {len(values)} rows), so they are not serial numbers")
 
-    # A short, repeated "description" is the model name (Salomon exports, for example).
+    # A short, repeated "description" is the model name (some ERP exports).
     dc = table.col("model_description")
     if table.col("model_name") is None and dc is not None:
         values, distinct = profile(dc)
