@@ -72,8 +72,8 @@ These are the mistakes that most often give a wrong catalog after an import that
 | Rows of totals or notes under the data, even when the word "total" sits in another column | Junk models, and quantities counted twice | Remove them. |
 | Exports from a rental or stock system, with dozens of columns (status, location, customer, first name...) | A confusing matching screen, and personal data sent for nothing | Keep only the columns of the fields above. |
 | A "serial number" column that holds the model code (the same value on many rows) | Every unit gets a wrong serial number, and the model reference is missing | Use that column as the model reference. |
-| Barcodes with stray characters (`R000464=`, `R000465(`), often typing or scanner slips | The label on the item does not match | Correct them from the label. |
-| A reference glued to another code (`RAPPS0263351166`) | One model more, with one item | Correct the reference. |
+| Barcodes with stray characters (`A123456=`, `A123457(`), often typing or scanner slips | The label on the item does not match | Correct them from the label. |
+| A reference glued to another code (`GL8820000000123`) | One model more, with one item | Correct the reference. |
 | Barcodes ordered but not given to an item yet | Empty models or failed rows | Leave them out until they are stuck on an item. |
 | A quantity column (`Glacier 88`, size 171, quantity 4) | One equipment instead of four: the back office has no quantity | Write one row per unit. Barcodes and serial numbers belong to one unit only. |
 | Data spread over several sheets | Only the first sheet is read | Gather the rows on one sheet, or make one file per sheet when they hold different product types. |
