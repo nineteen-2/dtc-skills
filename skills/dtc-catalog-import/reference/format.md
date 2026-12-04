@@ -26,7 +26,7 @@ After the upload, the back office shows a **matching screen**: for each field be
 | Model name | `Model name` | Text. Required to **create** a model. |
 | Model reference | `Model reference` | Text. The reference of the **model**, shared by all its sizes and colors: not the SKU of one variant. |
 | Model reference aliases | `Model reference aliases` | Other references of the same model, separated by commas. |
-| Model year | `Model year` | Four digits, such as `2026`. When this column is matched, a model is only found again with the **same year**. |
+| Model year | `Model year` | Free text, compared exactly: `2026`, or a season such as `26/27`. Use one form for the whole brand. When this column is matched, a model is only found again with the **same year**. |
 | Model description | `Model description` | Text, one column per language. Line breaks are kept. |
 | Link to model page | `Link to model page` | URL, one column per language. |
 | Model images (URL) | `Model images` | One or more `https://` URLs per cell, separated by spaces, line breaks, `;` or `|`. Several columns can be matched. |
@@ -66,10 +66,15 @@ These are the mistakes that most often give a wrong catalog after an import that
 | Barcodes turned into numbers by Excel (`1.23457E+12`, lost leading zeros) | Wrong or duplicated barcodes, impossible to scan | Format the column as text before typing or pasting barcodes. A barcode shown in scientific notation is lost and must be retyped from its source. |
 | The same barcode on two rows | The second row is ignored as "already existing": one equipment is missing | Each equipment needs its own barcode. |
 | A barcode already used by another brand | The row fails | Check the barcode; it may belong to equipment already registered elsewhere. |
-| A season instead of a year (`FW25`, `2025/26`) | The year does not match existing models | Use four digits; keep the season in a custom field if needed. |
+| Years written in several forms (`2026`, `26/27`, `FW26`) | The year does not match existing models | Use the form the brand already uses, on every row. |
 | Empty key cells (merged cells, cells left blank under the first row of a model) | Rows skipped without warning | Fill the model columns on every row. |
 | Double spaces, non-breaking spaces, invisible characters | Values that look identical but are not | Clean the cells. |
-| Rows of totals or notes under the data | Junk models or failed rows | Remove them. |
+| Rows of totals or notes under the data, even when the word "total" sits in another column | Junk models, and quantities counted twice | Remove them. |
+| Exports from a rental or stock system, with dozens of columns (status, location, customer, first name...) | A confusing matching screen, and personal data sent for nothing | Keep only the columns of the fields above. |
+| A "serial number" column that holds the model code (the same value on many rows) | Every unit gets a wrong serial number, and the model reference is missing | Use that column as the model reference. |
+| Barcodes with stray characters (`R000464=`, `R000465(`), often typing or scanner slips | The label on the item does not match | Correct them from the label. |
+| A reference glued to another code (`RAPPS0263351166`) | One model more, with one item | Correct the reference. |
+| Barcodes ordered but not given to an item yet | Empty models or failed rows | Leave them out until they are stuck on an item. |
 | A quantity column (`Glacier 88`, size 171, quantity 4) | One equipment instead of four: the back office has no quantity | Write one row per unit. Barcodes and serial numbers belong to one unit only. |
 | Data spread over several sheets | Only the first sheet is read | Gather the rows on one sheet, or make one file per sheet when they hold different product types. |
 | Several product types in one file, often visible in the sizes (lengths in cm next to `S`/`M`/`L` or shoe sizes) | Every model gets the product type chosen in the form | Make one file per product type. |

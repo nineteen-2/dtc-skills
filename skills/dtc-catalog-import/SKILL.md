@@ -20,16 +20,18 @@ Read [reference/format.md](reference/format.md) before giving advice on the form
    python3 scripts/dtc_catalog.py check FILE --key reference --mode both
    ```
    The script needs `openpyxl` (`pip install openpyxl`). Add `--json` to read every detail, including the suggested decisions. It reads every sheet that holds catalog data; `--sheet NAME` reads one only.
-4. **Report** in the user's language, in their words (*model* and *article*), grouped by severity:
+4. **Confirm the columns.** Brand exports rarely use our headings: the script recognises them by name, then by content (a unique code on every row is a barcode, a repeated code is a model reference, a "serial number" that repeats is a model reference too). Show the user the *Columns* list and every `guessed_column`, and fix any wrong one with `--map "<heading>=<field>"` (`model_name`, `model_reference`, `model_year`, `barcode`, `size`, `color`, `serial_number`, `sku`, `comment`, `quantity`, `category`), `--map "<heading>=keep"` for a custom field, or `--map "<heading>=ignore"`. Only the columns used are written: say so when the file holds other data, personal data above all.
+5. **Report** in the user's language, in their words (*model* and *article*), grouped by severity:
    - **Blocking**: the import would fail or create a wrong catalog.
    - **To decide**: the script cannot know the right answer.
    - **Fixed automatically**: what `fix` changes on its own.
    Quote the rows (`Sheet!row` when the file has several sheets) and values the script gives. For a long list, give the count and a few examples.
-5. **Ask the decisions**, one topic at a time:
+6. **Ask the decisions**, one topic at a time:
    - **Product types.** Digital Test Center imports one product type at a time. When the sizes or a category column mix product types, or the sheets hold different products, propose one file per group with `--split-by size-family`, `--split-by sheet` or `--split-by "<category heading>"`, and name the groups to the user.
    - **Spelling variants and conflicts.** Propose the most frequent value and let the user confirm or choose. Never pick silently.
-   - **Barcodes** that are damaged, too short or duplicated: only the user can give the right value.
-6. **Fix:**
+   - **Barcodes** that are damaged, too short, duplicated or carry stray characters: only the user can give the right value.
+   - **Model year.** When the file has none, ask whether to add one, in the form the brand already uses (`2026` or a season such as `26/27`): a model is found again only with the same year.
+7. **Fix:**
    ```bash
    python3 scripts/dtc_catalog.py fix FILE --key reference --mode both --decisions decisions.json [--split-by ...] -o FILE-dtc.xlsx
    ```
@@ -42,16 +44,17 @@ Read [reference/format.md](reference/format.md) before giving advice on the form
      "pad_barcodes": 13
    }
    ```
-7. **Check each corrected file again** and share it with a short summary of what changed and what is left. Remind the user to choose, on the matching screen, the same unique key and the product type of each file.
+8. **Check each corrected file again** and share it with a short summary of what changed and what is left. Remind the user to choose, on the matching screen, the same unique key and the product type of each file.
 
 ## What the fix does on its own
 
-- Keeps the catalog sheets, gathered on one sheet, and removes the rows above the headings and the rows of totals.
-- Writes **one row per article** when the file has a quantity column, then removes that column.
+- Keeps the catalog sheets, gathered on one sheet, and removes the rows above the headings, the rows of totals and the barcodes not given to an item yet.
+- Writes only the columns Digital Test Center uses, plus the ones kept with `--map`.
+- Writes **one row per article** when the file has a quantity column, giving each unit its own barcode when the file lists them in several columns (`Barcode 1`, `Barcode 2`...), then removes the quantity column.
 - Renames recognised headings (English, French, German...) to the back-office field names (`Model name`, `Model reference`, `Barcode`...); unknown headings, such as custom fields, are kept as they are.
 - Unmerges merged cells and copies their value onto every row they covered.
 - Trims cells, collapses repeated spaces, removes non-breaking and invisible characters.
-- Writes barcodes as text without spaces or a trailing `.0`, and years as four digits.
+- Writes barcodes as text without spaces or a trailing `.0`.
 - Normalises reference alias separators to commas.
 - Applies the user's decisions, then writes one file, or one per group with `--split-by`.
 

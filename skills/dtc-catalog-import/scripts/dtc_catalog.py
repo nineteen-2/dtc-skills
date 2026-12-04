@@ -31,12 +31,15 @@ FIELDS: dict[str, tuple[str, list[str]]] = {
     "model_name": ("Model name", [
         "model name", "name", "model", "modele", "nom", "nom du modele", "nom modele", "product",
         "product name", "produit", "nom produit", "nom du produit", "designation", "libelle",
-        "modellname", "modell", "nom du modele",
+        "modellname", "modell", "nom du modele", "denomination", "nom article", "libelle article",
+        "modelo", "nombre", "nombre modelo", "denominacion", "modello", "nome", "bezeichnung",
     ]),
     "model_reference": ("Model reference", [
         "model reference", "reference", "ref", "reference modele", "ref modele", "reference du modele",
         "product reference", "reference produit", "ref produit", "style", "style number", "style code",
         "model code", "code modele", "model number", "article number", "item number", "modellnummer",
+        "code", "codigo", "code produit", "material", "material number", "materialnummer", "artikelnummer",
+        "codice", "referencia", "riferimento",
     ]),
     "model_reference_aliases": ("Model reference aliases", [
         "model reference aliases", "reference aliases", "aliases", "alias", "autres references",
@@ -54,10 +57,13 @@ FIELDS: dict[str, tuple[str, list[str]]] = {
         "pictures", "visuel", "visuels", "model images url", "images du modele url", "images du modele",
     ]),
     "barcode": ("Barcode", [
-        "barcode", "barcode qr code", "bar code", "code barre", "code barres", "codebarre", "ean",
+        "barcode", "barcode qr code", "bar code", "dtc barcode", "barcode dtc", "code barre dtc", "qr", "code barre", "code barres", "codebarre", "ean",
         "ean13", "ean 13", "upc", "gtin", "qr code", "qrcode", "code barres qr code", "code barre qr code",
     ]),
-    "size": ("Size", ["size", "taille", "pointure", "length", "longueur", "groesse", "grosse"]),
+    "size": ("Size", [
+        "size", "taille", "pointure", "length", "longueur", "groesse", "grosse", "talla", "talle", "taglia",
+        "misura", "grid value", "lange", "schuhgrosse",
+    ]),
     "color": ("Color", ["color", "colour", "couleur", "coloris", "colorway", "farbe"]),
     "serial_number": ("Serial number", [
         "serial number", "serial", "serial no", "sn", "numero de serie", "n de serie", "no de serie",
@@ -73,21 +79,25 @@ FIELDS: dict[str, tuple[str, list[str]]] = {
     # Not back-office fields: used by the checks and the fix only.
     "quantity": ("Quantity", [
         "quantity", "quantities", "qty", "quantite", "quantites", "qte", "nombre", "nb", "nombre d articles",
-        "nb articles", "units", "unites", "menge", "anzahl", "quantita", "cantidad",
+        "nb articles", "units", "unites", "menge", "anzahl", "quantita", "cantidad", "confirmed qty",
+        "qty confirmed", "stuck", "stueck", "pieces", "pcs",
     ]),
     "category": ("Category", [
         "category", "categorie", "categories", "product type", "type de produit", "type produit", "type",
-        "famille", "family", "product family", "univers", "kategorie", "produktart",
+        "famille", "family", "product family", "univers", "kategorie", "produktart", "groupe de location",
+        "rental group", "groupe", "product group", "familia", "categoria",
     ]),
 }
 EXTRA_FIELDS = {"quantity", "category"}
-MULTI_COLUMN_FIELDS = {"model_images", "model_description", "model_link"}
+MULTI_COLUMN_FIELDS = {"model_images", "model_description", "model_link", "barcode"}
+PERSONAL = re.compile(r"^(prenom|nom de famille|first ?name|last ?name|surname|e ?mail|courriel|telephone|phone|"
+                      r"mobile|code client|client|customer|adresse|address|date de naissance|birth)", re.I)
 
 TEXT_SPACES = re.compile("[\u00a0\u2007\u202f\u2000-\u200a\u3000]")
 INVISIBLE = re.compile("[\u200b-\u200d\u2060\ufeff\u00ad]")
 JUNK_KEY = re.compile(r"^(sous[-\s]?)?total|^sub[-\s]?total|^grand total", re.I)
 URL = re.compile(r"^https?://", re.I)
-YEAR = re.compile(r"^(19|20)\d{2}$")
+YEAR = re.compile(r"^(?:(?:19|20)\d{2}(?:[/-](?:\d{2}|(?:19|20)\d{2}))?|\d{2}/\d{2})$")  # 2026, 26/27, 2026/27
 
 
 def fold(value: str) -> str:
@@ -109,6 +119,31 @@ def spelling_key(value: str) -> str:
 
 
 ALIASES = {alias: fid for fid, (_, aliases) in FIELDS.items() for alias in aliases}
+LABELS = {label.lower(): fid for fid, (label, _) in FIELDS.items()}
+
+
+def field_of(heading: object) -> str | None:
+    """The field a heading names: "Material [Item]", "DTC Barcode 2", "Taille (cm)"..."""
+    h = norm_heading(heading)
+    if not h:
+        return None
+    for candidate in (h, norm_heading(re.sub(r"[\[(].*?[\])]", " ", str(heading))), re.sub(r"\s*\d+$", "", h)):
+        if candidate in ALIASES:
+            return ALIASES[candidate]
+    return None
+
+
+def merge_key(heading: object) -> str:
+    fid = field_of(heading)
+    return fid if fid and not re.search(r"\d+$", norm_heading(heading)) else norm_heading(heading)
+
+
+def field_id(name: str) -> str | None:
+    """A field from its id, back-office name or any alias; "ignore" to leave a column out."""
+    name = name.strip()
+    if name in FIELDS or name == "ignore":
+        return name
+    return LABELS.get(name.lower()) or ALIASES.get(norm_heading(name))
 
 
 @dataclass
@@ -139,6 +174,8 @@ class Table:
     fields: dict[str, int]  # field id -> column index
     issues: list[Issue] = field(default_factory=list)
     row_sheet: dict = field(default_factory=dict)  # row id -> source sheet
+    barcodes: list[int] = field(default_factory=list)  # every barcode column, first one included
+    keep: set[int] = field(default_factory=set)  # columns written although no field uses them
 
     def col(self, fid: str) -> int | None:
         return self.fields.get(fid)
@@ -159,7 +196,6 @@ def load(path: Path, sheet: str | None = None) -> Table:
         table = load_xlsx(path, sheet)
     else:
         sys.exit(f"{path.name}: unsupported format. Save it as an Excel workbook (.xlsx) first.")
-    detect_fields(table)
     return table
 
 
@@ -211,7 +247,7 @@ def load_xlsx(path: Path, only: str | None) -> Table:
     for ws in wb.worksheets:
         grid = [list(r) for r in ws.iter_rows(values_only=True)]
         filled = [r for r in grid if any(not blank(c) for c in r)]
-        known = max((sum(1 for c in r if norm_heading(c) in ALIASES) for r in grid[:20]), default=0)
+        known = max((sum(1 for c in r if field_of(c)) for r in grid[:20]), default=0)
         if only is not None:
             keep = ws.title == only
         else:
@@ -260,13 +296,13 @@ def merge_sheets(path: Path, parts: list[Table]) -> Table:
     index: dict[str, int] = {}
     for part in parts:
         for h in part.headings:
-            key = ALIASES.get(norm_heading(h)) or norm_heading(h)
+            key = merge_key(h)
             if h and key not in index:
                 index[key] = len(headings)
                 headings.append(h)
     rows, row_sheet, issues = [], {}, []
     for part in parts:
-        mapping = {i: index[ALIASES.get(norm_heading(h)) or norm_heading(h)] for i, h in enumerate(part.headings) if h}
+        mapping = {i: index[merge_key(h)] for i, h in enumerate(part.headings) if h}
         for n, raw in part.rows:
             values = [None] * len(headings)
             for i, j in mapping.items():
@@ -285,8 +321,7 @@ def merge_sheets(path: Path, parts: list[Table]) -> Table:
                            "If the sheets hold different product types, make one file per sheet instead (--split-by sheet).",
                            suggestion={"split_by": "sheet"}))
     for part in parts:
-        missing = [h for h in headings if (ALIASES.get(norm_heading(h)) or norm_heading(h))
-                   not in {ALIASES.get(norm_heading(x)) or norm_heading(x) for x in part.headings}]
+        missing = [h for h in headings if merge_key(h) not in {merge_key(x) for x in part.headings}]
         if missing:
             issues.append(Issue("info", "sheet_missing_columns",
                                 f'Sheet "{part.sheet}" has no ' + ", ".join(f'"{m}"' for m in missing) + " column: these cells stay empty for its rows."))
@@ -295,7 +330,7 @@ def merge_sheets(path: Path, parts: list[Table]) -> Table:
 
 def find_header(grid: list[list]) -> int:
     for i, row in enumerate(grid[:20]):
-        if sum(1 for c in row if norm_heading(c) in ALIASES) >= 2:
+        if sum(1 for c in row if field_of(c)) >= 2:
             return i
     for i, row in enumerate(grid[:20]):
         if sum(1 for c in row if not blank(c)) >= 2:
@@ -311,32 +346,135 @@ def blank(value) -> bool:
     return value is None or (isinstance(value, str) and clean_text(value) == "")
 
 
-def detect_fields(table: Table) -> None:
+def detect_fields(table: Table, mapping: dict[str, str]) -> None:
+    """Fields from the explicit mapping first, then from the headings."""
     by_field: dict[str, list[int]] = defaultdict(list)
+    ignored = set()
     for i, h in enumerate(table.headings):
-        fid = ALIASES.get(norm_heading(h))
-        if fid:
+        if h in mapping:
+            if mapping[h] == "ignore":
+                ignored.add(i)
+            elif mapping[h] == "keep":
+                table.keep.add(i)
+            else:
+                by_field[mapping[h]].insert(0, i)
+    unknown = [h for h in mapping if h not in table.headings]
+    if unknown:
+        sys.exit("--map: no column " + ", ".join(f'"{h}"' for h in unknown) + ". Columns: " + ", ".join(f'"{h}"' for h in table.headings if h))
+    for i, h in enumerate(table.headings):
+        if i in ignored or h in mapping:
+            continue
+        fid = field_of(h)
+        if fid and not (fid in by_field and any(table.headings[j] in mapping for j in by_field[fid])):
             by_field[fid].append(i)
     for fid, cols in by_field.items():
-        if len(cols) == 1:
-            table.fields[fid] = cols[0]
-        elif fid not in MULTI_COLUMN_FIELDS:
+        table.fields[fid] = cols[0]
+        if fid == "barcode":
+            table.barcodes = cols
+        elif len(cols) > 1 and fid not in MULTI_COLUMN_FIELDS:
             table.issues.append(Issue("decide", "ambiguous_columns",
-                                      f"Several columns look like {FIELDS[fid][0]}: " + ", ".join(table.label(c) for c in cols)
-                                      + ". Choose the right one on the matching screen.", column=FIELDS[fid][0]))
-            table.fields[fid] = cols[0]
+                                      f"Several columns look like {FIELDS[fid][0]}: " + ", ".join(f'"{table.label(c)}"' for c in cols)
+                                      + f'. The first one is used; choose with --map "<heading>={fid}".', column=FIELDS[fid][0]))
 
-    keys = Counter(heading_key(h) for h in table.headings if h)
-    for key, count in keys.items():
-        if count > 1:
-            names = [h for h in table.headings if heading_key(h) == key]
-            table.issues.append(Issue("blocking", "duplicate_headings",
-                                      "These headings give the same key in the back office, so one column is lost: "
-                                      + ", ".join(f'"{n}"' for n in names) + ". Rename one of them."))
+
+def column_values(table: Table, index: int) -> list[str]:
+    return [clean_text(r[index]) for _, r in table.rows]
+
+
+def guess_fields(table: Table, key: str, mode: str) -> None:
+    """Content tells what headings do not: a unit code, a model code, a model name."""
+    used = set(table.fields.values()) | set(table.barcodes) | table.keep
+    rows = len(table.rows) or 1
+
+    def profile(i):
+        values = [v for v in column_values(table, i) if v]
+        return values, len(set(values))
+
+    def guess(fid: str, index: int, why: str) -> None:
+        table.fields[fid] = index
+        if fid == "barcode":
+            table.barcodes = [index]
+        used.add(index)
+        values, _ = profile(index)
+        table.issues.append(Issue("decide", "guessed_column",
+                                  f'Column "{table.label(index)}" is taken as {FIELDS[fid][0]}: {why}. '
+                                  f'Confirm it, or choose another column with --map "<heading>={fid}".',
+                                  column=table.label(index), examples=list(dict.fromkeys(values))[:5]))
+
+    # A "serial number" that repeats is a model code (Rossignol exports, for example).
+    sn = table.col("serial_number")
+    if sn is not None and table.headings[sn] not in table.keep:
+        values, distinct = profile(sn)
+        if values and distinct < len(values) * 0.8:
+            del table.fields["serial_number"]
+            used.discard(sn)
+            if table.col("model_reference") is None:
+                guess("model_reference", sn, f"its values repeat ({distinct} values on {len(values)} rows), so they are not serial numbers")
+
+    # A short, repeated "description" is the model name (Salomon exports, for example).
+    dc = table.col("model_description")
+    if table.col("model_name") is None and dc is not None:
+        values, distinct = profile(dc)
+        if values and distinct < len(values) and max(len(v) for v in values) <= 80:
+            del table.fields["model_description"]
+            guess("model_name", dc, "its values are short and shared by several rows")
+
+    free = [i for i, h in enumerate(table.headings) if i not in used and h]
+    for i in free:
+        values, distinct = profile(i)
+        if len(values) < rows * 0.8:
+            continue
+        codes = all(re.fullmatch(r"[A-Za-z0-9._/-]{3,25}", v) for v in values)
+        if mode == "both" and table.col("barcode") is None and distinct == len(values) \
+                and all(" " not in v for v in values) \
+                and sum(1 for v in values if re.fullmatch(r"[A-Za-z]?\d{6,14}", v)) >= len(values) * 0.8:
+            guess("barcode", i, "a different code of 6 to 14 digits on every row")
+        elif table.col("model_reference") is None and codes and distinct < len(values) \
+                and any(re.search(r"[A-Za-z]", v) for v in values) and any(re.search(r"\d", v) for v in values):
+            guess("model_reference", i, "codes without spaces shared by several rows")
+        elif table.col("size") is None and distinct < len(values) \
+                and sum(1 for v in values if size_family(v) or re.fullmatch(r"\d{2}-\d{2}", v)) >= len(values) * 0.8:
+            guess("size", i, "values that look like sizes")
+        elif table.col("model_name") is None and distinct < len(values) \
+                and sum(1 for v in values if " " in v and re.search(r"[A-Za-z]{3}", v)) >= len(values) * 0.5:
+            guess("model_name", i, "names shared by several rows")
+
+    # A key column left empty: the other key is the only choice.
+    kc = table.col("model_reference" if key == "reference" else "model_name")
+    other = table.col("model_name" if key == "reference" else "model_reference")
+    if kc is not None and other is not None and not any(column_values(table, kc)) and any(column_values(table, other)):
+        table.issues.append(Issue("blocking", "key_column_empty",
+                                  f'The column "{table.label(kc)}" is empty: use the other unique key (--key {"name" if key == "reference" else "reference"}).'))
+
+
+def heading_checks(table: Table) -> None:
+    written = set(table.fields.values()) | set(table.barcodes) | table.keep
+    keys: dict[str, list[int]] = defaultdict(list)
+    for i, h in enumerate(table.headings):
+        if h:
+            keys[heading_key(h)].append(i)
+    for cols in keys.values():
+        if len(cols) > 1:
+            names = ", ".join(f'"{table.headings[c]}"' for c in cols)
+            if sum(1 for c in cols if c in written) > 1:
+                table.issues.append(Issue("blocking", "duplicate_headings",
+                                          f"These headings give the same key in the back office, so one column is lost: {names}. Rename one of them."))
+            else:
+                table.issues.append(Issue("fixed", "duplicate_headings",
+                                          f"These headings give the same key in the back office: {names}. The fixed file keeps only the useful one."))
     for i, h in enumerate(table.headings):
         if not h and any(not blank(r[i]) for _, r in table.rows):
             table.issues.append(Issue("decide", "data_without_heading",
                                       f"Column {col_letter(i)} holds data but has no heading: the back office cannot read it."))
+    dropped = [h for i, h in enumerate(table.headings) if h and i not in written]
+    if dropped:
+        personal = [h for h in dropped if PERSONAL.match(norm_heading(h))]
+        message = (f"{len(dropped)} columns no Digital Test Center field uses are left out of the fixed file: "
+                   + ", ".join(f'"{h}"' for h in dropped[:15]) + (" ..." if len(dropped) > 15 else "")
+                   + '. Keep a custom field with --map "<heading>=keep".')
+        if personal:
+            message += " Some hold personal data (" + ", ".join(f'"{h}"' for h in personal) + "), which has no place in a catalog."
+        table.issues.append(Issue("fixed", "unused_columns", message))
 
 
 def col_letter(index: int) -> str:
@@ -418,7 +556,8 @@ def clean_aliases(value) -> str:
 
 def cleaned(table: Table) -> list[tuple[int, list[str]]]:
     """Values as the fix writes them; records what changed."""
-    special = {table.col(f): f for f in ("barcode", "model_year", "model_reference_aliases") if table.col(f) is not None}
+    special = {table.col(f): f for f in ("model_year", "model_reference_aliases") if table.col(f) is not None}
+    special |= {i: "barcode" for i in table.barcodes}
     multiline = {table.col(f) for f in ("model_description",) if table.col(f) is not None}
     multiline |= {i for i, h in enumerate(table.headings) if norm_heading(h).startswith(("description", "descriptif"))}
 
@@ -457,8 +596,16 @@ def cleaned(table: Table) -> list[tuple[int, list[str]]]:
                                   column="Barcode", rows=rows))
     if years:
         table.issues.append(Issue("decide", "invalid_year",
-                                  "Years that are not four digits (a season, a range...): the year must equal the one of existing models.",
+                                  "Years that are neither a year (2026) nor a season (26/27, 2026/27): the year must equal the one of existing models.",
                                   column="Model year", rows=[n for n, _ in years], examples=sorted({t for _, t in years})[:10]))
+    yc = table.col("model_year")
+    if yc is not None:
+        shapes = Counter(re.sub(r"\d", "9", v[yc]) for _, v in out if v[yc])
+        if len(shapes) > 1:
+            table.issues.append(Issue("decide", "year_formats",
+                                      "Model years written in several ways (" + ", ".join(f'"{s}"' for s in shapes)
+                                      + "): a model is found again only with exactly the same year. Use the brand's usual form.",
+                                      column="Model year"))
     return out
 
 
@@ -477,10 +624,24 @@ def check(table: Table, key: str, mode: str) -> list[tuple[int, list[str]]]:
     if nc is None:
         table.issues.append(Issue("blocking", "missing_name", "No Model name column: new models cannot be created without a name."))
 
-    junk = [n for n, v in data if JUNK_KEY.search(v[kc]) or (nc is not None and JUNK_KEY.search(v[nc]))]
+    qc = table.col("quantity")
+    junk = [n for n, v in data
+            if JUNK_KEY.search(v[kc]) or (nc is not None and JUNK_KEY.search(v[nc]))
+            or (not v[kc] and (nc is None or not v[nc]) and (any(JUNK_KEY.search(x) for x in v) or (qc is not None and v[qc])))]
     if junk:
-        table.issues.append(Issue("fixed", "junk_rows", "Rows of totals are not models: the fix removes them.", rows=junk))
+        table.issues.append(Issue("fixed", "junk_rows",
+                                  "Rows of totals (a total label, or a quantity without a model) are not models: the fix removes them.",
+                                  rows=junk))
         data[:] = [(n, v) for n, v in data if n not in set(junk)]
+
+    # Barcodes ordered but not given to any item yet.
+    spare = [n for n, v in data if any(v[b] for b in table.barcodes)
+             and not any(x for i, x in enumerate(v) if i not in table.barcodes)]
+    if spare:
+        table.issues.append(Issue("fixed", "unassigned_barcodes",
+                                  "Rows with a barcode only (barcodes not given to an item yet): the fix leaves them out.",
+                                  rows=spare))
+        data[:] = [(n, v) for n, v in data if n not in set(spare)]
 
     # Rows the back office skips.
     empty = [n for n, v in data if v[kc] in ("", "0")]
@@ -568,12 +729,18 @@ def quantities(table: Table, data) -> None:
                                   f"{len(many)} rows carry a quantity above 1, but the back office needs one row per equipment: "
                                   f"the fix writes one row per unit ({total} rows in all) and removes the Quantity column.",
                                   column="Quantity", rows=many))
-        unique = [table.col(f) for f in ("barcode", "serial_number") if table.col(f) is not None]
-        clash = [n for n, v in data if n in set(many) and any(v[c] for c in unique)]
+        sc = table.col("serial_number")
+        clash = []
+        for n, v in data:
+            q = parse_quantity(v[qc])
+            given = sum(1 for c in table.barcodes if v[c])
+            if q and q > 1 and ((given and given != q) or (sc is not None and v[sc])):
+                clash.append(n)
         if clash:
             table.issues.append(Issue("blocking", "quantity_with_unique_value",
-                                      "Rows with a quantity above 1 also carry a barcode or a serial number, which belongs to one unit only. "
-                                      "Give one row per unit with its own barcode, or empty the barcode to let Digital Test Center generate them.",
+                                      "Rows with a quantity above 1 do not carry one barcode per unit, or carry a serial number, "
+                                      "which belongs to one unit only. Give one barcode per unit (one row, or one barcode column, per unit), "
+                                      "or no barcode at all to let Digital Test Center generate them.",
                                       rows=clash))
     if zero:
         table.issues.append(Issue("decide", "quantity_zero", "Rows with a quantity of 0: the fix leaves them out.",
@@ -585,11 +752,20 @@ def quantities(table: Table, data) -> None:
 
 
 def expand_quantities(table: Table, data) -> list:
+    """One row per unit; the unit k takes the k-th barcode of the row."""
     qc = table.col("quantity")
+    first = table.col("barcode")
     out = []
     for n, v in data:
-        q = parse_quantity(v[qc])
-        out.extend((n, list(v)) for _ in range(1 if q is None else q))
+        codes = [v[c] for c in table.barcodes if v[c]]
+        q = parse_quantity(v[qc]) if qc is not None else None
+        units = len(codes) if q is None and qc is None else (1 if q is None else q)
+        units = max(units, 1) if qc is None else units
+        for k in range(units):
+            row = list(v)
+            if first is not None:
+                row[first] = codes[k] if k < len(codes) else ""
+            out.append((n, row))
     return out
 
 
@@ -611,6 +787,9 @@ def size_family(text: str) -> str | None:
     if m:
         number = float(m.group(1))
         return "length" if m.group(2) == "cm" or number >= 60 else "numeric"
+    m = re.fullmatch(r"(?:wide\s*)?(\d{2,3}(?:\.\d)?)\s*(?:w|mw|x|wide)", v) or re.fullmatch(r"wide\s*(\d{2,3}(?:\.\d)?)", v)
+    if m:  # 159W, WIDE 159: a wide board or ski
+        return "length" if float(m.group(1)) >= 60 else "numeric"
     m = re.fullmatch(r"(\d+(?:\.\d+)?) ?/ ?(\d+(?:\.\d+)?)", v)  # 26/26.5 (mondopoint) or 128/134 (kids)
     if m:
         return "length" if float(m.group(1)) >= 60 else "numeric"
@@ -700,7 +879,7 @@ def conflicts(table: Table, data, a: int, b: int, code: str, message: str, sever
 
 
 def barcodes(table: Table, data, c: int) -> None:
-    values = [(n, v[c]) for n, v in data if v[c]]
+    values = [(n, v[b]) for n, v in data for b in table.barcodes if v[b]]
     counts = Counter(b for _, b in values)
     dup = {b for b, k in counts.items() if k > 1}
     if dup:
@@ -708,7 +887,12 @@ def barcodes(table: Table, data, c: int) -> None:
                                   "The same barcode on several rows: only the first row becomes an equipment.",
                                   column="Barcode", rows=[n for n, b in values if b in dup],
                                   examples=[{"barcode": b, "rows": counts[b]} for b in sorted(dup)][:20]))
-    missing = [n for n, v in data if not v[c]]
+    odd = [(n, b) for n, b in values if not re.fullmatch(r"[A-Za-z0-9._-]+", b)]
+    if odd:
+        table.issues.append(Issue("decide", "barcode_odd_characters",
+                                  "Barcodes with unexpected characters, often typing or scanning slips: the label on the item will not match.",
+                                  column="Barcode", rows=[n for n, _ in odd], examples=[b for _, b in odd][:10]))
+    missing = [n for n, v in data if not any(v[b] for b in table.barcodes)]
     if missing:
         table.issues.append(Issue("info", "missing_barcode", "Rows without a barcode: Digital Test Center generates one for them.",
                                   column="Barcode", rows=missing))
@@ -764,8 +948,8 @@ def apply_decisions(table: Table, data, decisions: dict) -> None:
 
 def write(table: Table, data, out: Path, title: str | None = None) -> None:
     names = {i: FIELDS[f][0] for f, i in table.fields.items() if f not in EXTRA_FIELDS}
-    quantity = table.col("quantity")
-    keep = [i for i, h in enumerate(table.headings) if i != quantity and (h or any(v[i] for _, v in data))]
+    multi = {i for i, h in enumerate(table.headings) if field_of(h) in MULTI_COLUMN_FIELDS - {"barcode"}}
+    keep = sorted(set(names) | multi | table.keep)
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = re.sub(r"[\\/?*\[\]:]", " ", title or table.sheet)[:31]
@@ -800,10 +984,21 @@ def summary(table: Table, data, key: str, mode: str) -> dict:
         "models": len({v[kc] for _, v in data if v[kc]}) if kc is not None else None,
         "key": key,
         "mode": mode,
-        "columns": {table.label(i): (FIELDS[f][0] if f else None)
-                    for i, f in ((i, ALIASES.get(norm_heading(h))) for i, h in enumerate(table.headings)) if table.headings[i]},
+        "columns": {table.label(i): role(table, i) for i, h in enumerate(table.headings) if h},
         "issues": [i.as_dict() for i in sorted(table.issues, key=lambda i: ORDER[i.severity])],
     }
+
+
+def role(table: Table, index: int) -> str | None:
+    for fid, i in table.fields.items():
+        if i == index:
+            return FIELDS[fid][0] + (" (not imported, used by the fix)" if fid in EXTRA_FIELDS else "")
+    if index in table.barcodes:
+        return "Barcode (one unit each)"
+    if index in table.keep:
+        return "kept as is"
+    fid = field_of(table.headings[index])
+    return FIELDS[fid][0] if fid in MULTI_COLUMN_FIELDS else None
 
 
 def print_text(result: dict) -> None:
@@ -811,7 +1006,7 @@ def print_text(result: dict) -> None:
     print(f"{result['rows']} data rows, {result['models']} distinct models by {result['key']}\n")
     print("Columns:")
     for heading, fid in result["columns"].items():
-        print(f"  {heading!r:40} -> {fid or '(not recognised: kept as is)'}")
+        print(f"  {heading!r:40} -> {fid or '(not used: left out)'}")
     by = defaultdict(list)
     for issue in result["issues"]:
         by[issue["severity"]].append(issue)
@@ -840,13 +1035,26 @@ def main(argv=None) -> int:
         s.add_argument("--mode", choices=["both", "models"], default="both")
         s.add_argument("--sheet", help="read only this sheet (by default, every sheet holding catalog data)")
         s.add_argument("--json", action="store_true")
+        s.add_argument("--map", action="append", default=[], metavar="HEADING=FIELD",
+                       help='use this column for this field (id, back-office name, "keep" or "ignore")')
         if name == "fix":
             s.add_argument("-o", "--output", type=Path)
             s.add_argument("--decisions", type=Path)
             s.add_argument("--split-by", help='one file per group: "sheet", "size-family" or a heading of the file')
     args = p.parse_args(argv)
 
+    mapping = {}
+    for item in args.map:
+        heading, _, name = item.rpartition("=")
+        fid = "keep" if name.strip() == "keep" else field_id(name)
+        if not heading or not fid:
+            sys.exit(f'--map "{item}": expected "<heading>=<field>", fields: ' + ", ".join(FIELDS) + ", keep, ignore")
+        mapping[heading.strip()] = fid
+
     table = load(args.file, args.sheet)
+    detect_fields(table, mapping)
+    guess_fields(table, args.key, args.mode)
+    heading_checks(table)
     data = check(table, args.key, args.mode)
 
     if args.command == "fix":
@@ -856,7 +1064,7 @@ def main(argv=None) -> int:
         out.parent.mkdir(parents=True, exist_ok=True)
         if args.decisions:
             apply_decisions(table, data, json.loads(args.decisions.read_text()))
-        if args.mode == "both" and table.col("quantity") is not None:
+        if args.mode == "both" and (table.col("quantity") is not None or len(table.barcodes) > 1):
             data = expand_quantities(table, data)
         if args.split_by:
             key_of = split_key(table, args.split_by)
